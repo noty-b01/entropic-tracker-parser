@@ -1,0 +1,822 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Entropic Parser</title>
+  <style id="base-style">
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: transparent !important;
+      overflow: hidden;
+      font-family: 'Segoe UI', sans-serif;
+      color: #f3f4f6;
+      user-select: none;
+    }
+
+    #topStrip {
+      height: 28px;
+      padding: 3px 4px;
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 4px;
+      background: transparent;
+      opacity: 0;
+      transition: opacity 0.14s ease;
+      --wails-draggable: drag;
+    }
+    body:hover #topStrip,
+    #topStrip.pinned { opacity: 1; }
+    body.locked #topStrip {
+      opacity: 0 !important;
+      pointer-events: none;
+    }
+
+    .wBtn {
+      height: 22px;
+      padding: 0 7px;
+      border-radius: 5px;
+      border: 1px solid rgba(148, 163, 184, 0.38);
+      background: rgba(8, 12, 22, 0.92);
+      color: #e2e8f0;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      --wails-draggable: no-drag;
+    }
+    .wBtn:hover { border-color: #00e5ff; color: #ffffff; }
+    .wBtn.active { border-color: #38bdf8; color: #38bdf8; }
+    .wDrag { cursor: move; --wails-draggable: drag; }
+    .led {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #ef4444;
+      display: inline-block;
+    }
+    .led.ok { background: #22c55e; box-shadow: 0 0 6px #22c55e; }
+
+    #standby {
+      width: 440px;
+      padding: 14px 16px;
+      border-radius: 10px;
+      background: rgba(6, 9, 16, 0.94);
+      border: 1px solid rgba(168, 85, 247, 0.55);
+      --wails-draggable: drag;
+    }
+    #standby h2 {
+      margin: 0 0 8px 0;
+      font-size: 14px;
+      letter-spacing: 0.6px;
+      color: #e9d5ff;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      margin: 6px 0;
+      --wails-draggable: no-drag;
+    }
+    .tokenBox {
+      font-family: Consolas, monospace;
+      font-size: 11px;
+      color: #38bdf8;
+      background: rgba(15, 23, 42, 0.9);
+      border: 1px solid rgba(56, 189, 248, 0.4);
+      border-radius: 5px;
+      padding: 3px 7px;
+      cursor: pointer;
+    }
+    .hint { font-size: 11px; color: #94a3b8; margin-top: 8px; line-height: 1.4; }
+
+    /* Panel (Settings + Live WS Feed) */
+    #settingsPanel {
+      display: none;
+      position: fixed;
+      top: 30px;
+      right: 4px;
+      z-index: 10000;
+      width: 440px;
+      padding: 10px 12px 12px;
+      border-radius: 9px;
+      background: rgba(8, 12, 22, 0.98);
+      border: 1px solid rgba(0, 229, 255, 0.55);
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.85);
+      font-size: 12px;
+      --wails-draggable: no-drag;
+    }
+    #settingsPanel.open { display: block; }
+    #settingsPanel.wide { width: 560px; }
+
+    .panelHeader {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+      padding-bottom: 8px;
+      margin-bottom: 10px;
+      gap: 8px;
+    }
+    .tabs {
+      display: flex;
+      gap: 6px;
+    }
+    .tabBtn {
+      background: rgba(30, 41, 59, 0.85);
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      border-radius: 5px;
+      color: #94a3b8;
+      padding: 4px 10px;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .tabBtn.active {
+      background: rgba(56, 189, 248, 0.16);
+      border-color: #38bdf8;
+      color: #e0f2fe;
+    }
+    .tabPane { display: none; }
+    .tabPane.active { display: block; }
+
+    .field { margin-bottom: 8px; }
+    .field label { display: block; font-size: 11px; color: #94a3b8; margin-bottom: 3px; }
+    .inputRow { display: flex; gap: 5px; }
+    .inputRow input {
+      flex: 1;
+      background: #111827;
+      border: 1px solid #374151;
+      border-radius: 4px;
+      color: #f9fafb;
+      padding: 4px 6px;
+      font-size: 11.5px;
+    }
+    .inputRow input.tokenInput {
+      font-family: Consolas, monospace;
+      color: #38bdf8;
+      cursor: pointer;
+      user-select: all;
+    }
+
+    .keysBox {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      padding: 5px 6px;
+      min-height: 26px;
+      border-radius: 4px;
+      background: #0f172a;
+      border: 1px solid #1e293b;
+      align-items: center;
+      font-size: 11px;
+      color: #94a3b8;
+    }
+    .keyPill {
+      font-family: Consolas, monospace;
+      font-size: 10.5px;
+      padding: 1px 6px;
+      border-radius: 4px;
+      background: rgba(168, 85, 247, 0.18);
+      border: 1px solid rgba(168, 85, 247, 0.5);
+      color: #e9d5ff;
+    }
+
+    .btn {
+      background: #2563eb;
+      border: none;
+      border-radius: 4px;
+      color: #fff;
+      padding: 4px 9px;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn.sec { background: #374151; }
+    .btn.sm { padding: 2px 7px; font-size: 10.5px; }
+    .btn.warn { background: #b45309; }
+
+    /* Live Feed styles */
+    .feedEndpoint {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-family: Consolas, monospace;
+      font-size: 10.5px;
+      color: #86efac;
+      background: rgba(22, 163, 74, 0.12);
+      border: 1px solid rgba(34, 197, 94, 0.35);
+      border-radius: 5px;
+      padding: 4px 8px;
+      margin-bottom: 6px;
+    }
+    .feedStats {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 10.5px;
+      color: #cbd5e1;
+      background: rgba(15, 23, 42, 0.9);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      border-radius: 5px;
+      padding: 5px 8px;
+      margin-bottom: 8px;
+      font-family: Consolas, monospace;
+    }
+    .feedToolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 6px;
+      font-size: 11px;
+      color: #cbd5e1;
+    }
+    .feedFilters {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .feedFilters label {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      cursor: pointer;
+    }
+    .feedActions {
+      display: flex;
+      gap: 5px;
+    }
+    #feedList {
+      height: 245px;
+      overflow-y: auto;
+      background: #060912;
+      border: 1px solid #1e293b;
+      border-radius: 6px;
+      padding: 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      user-select: text;
+    }
+    .feedEmpty {
+      color: #64748b;
+      font-size: 11px;
+      text-align: center;
+      margin: auto 0;
+      padding: 18px 8px;
+    }
+    .logItem {
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid rgba(51, 65, 85, 0.7);
+      border-radius: 5px;
+      padding: 4px 6px;
+      font-family: Consolas, monospace;
+      font-size: 10.5px;
+    }
+    .logHead {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 3px;
+      color: #94a3b8;
+    }
+    .dirBadge {
+      padding: 0 5px;
+      border-radius: 3px;
+      font-weight: 700;
+      font-size: 9.5px;
+    }
+    .dirBadge.tx {
+      background: rgba(56, 189, 248, 0.18);
+      color: #38bdf8;
+      border: 1px solid rgba(56, 189, 248, 0.45);
+    }
+    .dirBadge.rx {
+      background: rgba(245, 158, 11, 0.18);
+      color: #fbbf24;
+      border: 1px solid rgba(245, 158, 11, 0.45);
+    }
+    .logType { color: #e2e8f0; font-weight: 700; }
+    .logMeta { margin-left: auto; color: #64748b; font-size: 10px; }
+    .copyRowBtn {
+      background: #1e293b;
+      color: #cbd5e1;
+      border: 1px solid #334155;
+      border-radius: 3px;
+      font-size: 9.5px;
+      padding: 1px 5px;
+      cursor: pointer;
+    }
+    .copyRowBtn:hover { border-color: #38bdf8; color: #ffffff; }
+    .logPayload {
+      color: #cbd5e1;
+      white-space: pre-wrap;
+      word-break: break-all;
+      max-height: 76px;
+      overflow-y: auto;
+      line-height: 1.3;
+    }
+    .feedHint {
+      font-size: 10.5px;
+      color: #64748b;
+      margin-top: 6px;
+    }
+
+    #hudRoot { position: relative; display: inline-block; }
+  </style>
+  <style id="hud-style"></style>
+</head>
+<body>
+  <div id="topStrip" class="pinned">
+    <span class="wBtn wDrag" title="Drag overlay">âœ¥ Move</span>
+    <span class="wBtn" title="Bridge / Tracker connection status">
+      B<span id="ledB" class="led"></span> T<span id="ledT" class="led"></span>
+    </span>
+    <button class="wBtn" id="btnLock" title="Toggle click-through mode (unlock with Ctrl+Shift+L)">ðŸ”“</button>
+    <button class="wBtn" id="btnFeed" title="Inspect live 127.0.0.1 WebSocket frames (RAM only)">Feed</button>
+    <button class="wBtn" id="btnCfg" title="Configure chat.log, backup folder, and local WS token">âš™</button>
+    <button class="wBtn" id="btnQuit" title="Quit Entropic Parser">Ã-</button>
+  </div>
+
+  <div id="standby">
+    <h2>
+      <span>ðŸ”º ENTROPIC PARSER v0.1.1</span>
+      <span style="font-size:11px; color:#94a3b8;" id="stPort">127.0.0.1:47391</span>
+    </h2>
+    <div class="row">
+      <span>Bridge (inventory): <strong id="stBridge">disconnected</strong></span>
+      <span>Tracker (HUD): <strong id="stTracker">disconnected</strong></span>
+    </div>
+    <div class="row">
+      <span>Weapon hotkeys (RAM):</span>
+      <strong id="stKeys" style="font-family:Consolas,monospace; font-size:11px; color:#94a3b8;">0 (idle)</strong>
+    </div>
+    <div class="row">
+      <span>Local WS token:</span>
+      <span class="tokenBox" id="tokenBox" title="Click to copy">â€”</span>
+    </div>
+    <div class="hint">
+      Zero keys watched until the Tracker connects and opens them.<br/>
+      Overlay lock/unlock shortcut: <strong>Ctrl + Shift + L</strong>.
+    </div>
+  </div>
+
+  <div id="settingsPanel">
+    <div class="panelHeader">
+      <div class="tabs">
+        <button class="tabBtn active" id="tabBtnCfg">âš™ Settings</button>
+        <button class="tabBtn" id="tabBtnFeed">ðŸ“¡ WS Live Feed</button>
+      </div>
+      <button class="btn sec sm" id="btnClosePanel">Close</button>
+    </div>
+
+    <!-- Settings Tab -->
+    <div class="tabPane active" id="paneCfg">
+      <div class="field">
+        <label for="inpChatLog">Entropia Universe chat.log file</label>
+        <div class="inputRow">
+          <input id="inpChatLog" />
+          <button class="btn sec" id="btnPickLog">â€¦</button>
+        </div>
+      </div>
+      <div class="field">
+        <label for="inpBackupDir">Session backups folder (.json / .csv only)</label>
+        <div class="inputRow">
+          <input id="inpBackupDir" placeholder="No folder selected" />
+          <button class="btn sec" id="btnPickDir">â€¦</button>
+        </div>
+      </div>
+      <div class="field">
+        <label for="inpWsToken">Local WebSocket token</label>
+        <div class="inputRow">
+          <input id="inpWsToken" class="tokenInput" readonly title="Click to copy" />
+          <button class="btn sec" id="btnCopyToken">Copy</button>
+        </div>
+      </div>
+      <div class="field">
+        <label>Active weapon hotkeys (opened by Tracker, RAM only and cleared on disconnect)</label>
+        <div class="keysBox" id="cfgKeysBox">None â€” waiting for Tracker</div>
+      </div>
+      <div style="display:flex; justify-content:flex-end; gap:6px; margin-top:10px;">
+        <button class="btn" id="btnSaveCfg">Save Settings</button>
+      </div>
+    </div>
+
+    <!-- Live Feed Tab -->
+    <div class="tabPane" id="paneFeed">
+      <div class="feedEndpoint">
+        <span id="feedAddr">ws://127.0.0.1:47391/ws</span>
+        <span>0 external sockets Â· RAM only</span>
+      </div>
+      <div class="feedStats">
+        <span id="statWsTx">TX: 0 (0 B)</span>
+        <span id="statWsRx">RX: 0 (0 B)</span>
+        <span id="statTailer">chat.log: 0 [System] Â· 0 discarded</span>
+      </div>
+      <div class="feedToolbar">
+        <div class="feedFilters">
+          <label title="Hide frequent HUD HTML/CSS redraw frames">
+            <input type="checkbox" id="chkHideRender" checked /> Hide overlay_render
+          </label>
+          <label title="Show only outbound frames sent by Parser">
+            <input type="checkbox" id="chkTxOnly" /> TX only
+          </label>
+        </div>
+        <div class="feedActions">
+          <button class="btn sec sm" id="btnFeedPause">Pause</button>
+          <button class="btn sec sm" id="btnFeedClear">Clear</button>
+        </div>
+      </div>
+      <div id="feedList">
+        <div class="feedEmpty">No local WebSocket frames yet.</div>
+      </div>
+      <div class="feedHint">
+        Cross-check 1:1 with Browser DevTools (F12) â†’ Network â†’ WS â†’ <code>127.0.0.1</code>.
+      </div>
+    </div>
+  </div>
+
+  <div id="hudRoot"></div>
+
+  <script>
+    // Embedded overlay controller bridging the Wails Go backend and the rendered HUD.
+    const App = () => window.go.main.App;
+    const TOP_STRIP_H = 28;
+    const MAX_LOG_ITEMS = 200;
+
+    let currentCfg = null;
+    let activeTab = 'cfg';
+    let feedPaused = false;
+    let feedLogs = [];
+    let wsStats = { totalTx: 0, totalRx: 0, bytesTx: 0, bytesRx: 0 };
+    let tailerStats = { forwarded: 0, discarded: 0 };
+    let lastW = 0;
+    let lastH = 0;
+
+    const el = {
+      topStrip: document.getElementById('topStrip'),
+      standby: document.getElementById('standby'),
+      settingsPanel: document.getElementById('settingsPanel'),
+      hudRoot: document.getElementById('hudRoot'),
+      hudStyle: document.getElementById('hud-style'),
+      ledB: document.getElementById('ledB'),
+      ledT: document.getElementById('ledT'),
+      stBridge: document.getElementById('stBridge'),
+      stTracker: document.getElementById('stTracker'),
+      stPort: document.getElementById('stPort'),
+      stKeys: document.getElementById('stKeys'),
+      tokenBox: document.getElementById('tokenBox'),
+      inpWsToken: document.getElementById('inpWsToken'),
+      inpChatLog: document.getElementById('inpChatLog'),
+      inpBackupDir: document.getElementById('inpBackupDir'),
+      btnCopyToken: document.getElementById('btnCopyToken'),
+      btnCfg: document.getElementById('btnCfg'),
+      btnFeed: document.getElementById('btnFeed'),
+      tabBtnCfg: document.getElementById('tabBtnCfg'),
+      tabBtnFeed: document.getElementById('tabBtnFeed'),
+      paneCfg: document.getElementById('paneCfg'),
+      paneFeed: document.getElementById('paneFeed'),
+      cfgKeysBox: document.getElementById('cfgKeysBox'),
+      feedAddr: document.getElementById('feedAddr'),
+      statWsTx: document.getElementById('statWsTx'),
+      statWsRx: document.getElementById('statWsRx'),
+      statTailer: document.getElementById('statTailer'),
+      chkHideRender: document.getElementById('chkHideRender'),
+      chkTxOnly: document.getElementById('chkTxOnly'),
+      btnFeedPause: document.getElementById('btnFeedPause'),
+      btnFeedClear: document.getElementById('btnFeedClear'),
+      feedList: document.getElementById('feedList'),
+    };
+
+    function formatBytes(n) {
+      if (!n || n < 1024) return `${n || 0} B`;
+      if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+      return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+    }
+
+    function formatTime(ms) {
+      const d = new Date(ms);
+      const hh = String(d.getHours()).padStart(2, '0');
+      const mm = String(d.getMinutes()).padStart(2, '0');
+      const ss = String(d.getSeconds()).padStart(2, '0');
+      const ms3 = String(d.getMilliseconds()).padStart(3, '0');
+      return `${hh}:${mm}:${ss}.${ms3}`;
+    }
+
+    // Keeps the frameless Wails window tightly fitted to the active HUD or settings/feed panel.
+    function syncWindowSize() {
+      const panelOpen = el.settingsPanel.classList.contains('open');
+      const target = el.hudRoot.firstElementChild || el.standby;
+      if (!target) return;
+
+      const rect = target.getBoundingClientRect();
+      let w = Math.ceil(rect.width);
+      let h = Math.ceil(rect.height) + TOP_STRIP_H;
+      if (panelOpen) {
+        if (activeTab === 'feed') {
+          w = Math.max(w, 572);
+          h = Math.max(h, 455);
+        } else {
+          w = Math.max(w, 456);
+          h = Math.max(h, 350);
+        }
+      }
+      if (w >= 320 && h >= 140 && (Math.abs(w - lastW) > 1 || Math.abs(h - lastH) > 1)) {
+        lastW = w;
+        lastH = h;
+        App().ResizeOverlay(w, h);
+      }
+    }
+
+    function updateStatusUI(st) {
+      const b = Boolean(st && st.bridgeConnected);
+      const t = Boolean(st && st.trackerConnected);
+      el.ledB.className = 'led' + (b ? ' ok' : '');
+      el.ledT.className = 'led' + (t ? ' ok' : '');
+      el.stBridge.textContent = b ? 'connected' : 'disconnected';
+      el.stBridge.style.color = b ? '#4ade80' : '#f87171';
+      el.stTracker.textContent = t ? 'connected' : 'disconnected';
+      el.stTracker.style.color = t ? '#4ade80' : '#f87171';
+      if (st && st.port) {
+        el.stPort.textContent = `127.0.0.1:${st.port}`;
+        el.feedAddr.textContent = `ws://127.0.0.1:${st.port}/ws`;
+      }
+    }
+
+    function updateWatchKeysUI(keys) {
+      const list = Array.isArray(keys) ? keys : [];
+      if (list.length === 0) {
+        el.stKeys.textContent = '0 (idle)';
+        el.stKeys.style.color = '#94a3b8';
+        el.cfgKeysBox.textContent = 'None â€” waiting for Tracker';
+        return;
+      }
+      el.stKeys.textContent = `${list.length} active (${list.join(', ')})`;
+      el.stKeys.style.color = '#c4b5fd';
+      el.cfgKeysBox.innerHTML = '';
+      for (const k of list) {
+        const span = document.createElement('span');
+        span.className = 'keyPill';
+        span.textContent = k;
+        el.cfgKeysBox.appendChild(span);
+      }
+    }
+
+    function renderStats() {
+      el.statWsTx.textContent = `TX: ${wsStats.totalTx} (${formatBytes(wsStats.bytesTx)})`;
+      el.statWsRx.textContent = `RX: ${wsStats.totalRx} (${formatBytes(wsStats.bytesRx)})`;
+      el.statTailer.textContent = `chat.log: ${tailerStats.forwarded} [System] Â· ${tailerStats.discarded} discarded`;
+    }
+
+    function matchesFilters(entry) {
+      if (el.chkHideRender.checked && entry.type === 'overlay_render') return false;
+      if (el.chkTxOnly.checked && entry.dir !== 'TX') return false;
+      return true;
+    }
+
+    function buildLogRow(entry) {
+      const item = document.createElement('div');
+      item.className = 'logItem';
+
+      const head = document.createElement('div');
+      head.className = 'logHead';
+
+      const dir = document.createElement('span');
+      dir.className = 'dirBadge ' + (entry.dir === 'TX' ? 'tx' : 'rx');
+      dir.textContent = entry.dir;
+
+      const peer = document.createElement('span');
+      peer.textContent = entry.dir === 'TX' ? `â†’ ${entry.peer}` : `â† ${entry.peer}`;
+
+      const type = document.createElement('span');
+      type.className = 'logType';
+      type.textContent = entry.type;
+
+      const meta = document.createElement('span');
+      meta.className = 'logMeta';
+      meta.textContent = `${formatTime(entry.ts)} Â· ${formatBytes(entry.bytes)}${entry.truncated ? ' (trunc)' : ''}`;
+
+      const copyBtn = document.createElement('button');
+      copyBtn.className = 'copyRowBtn';
+      copyBtn.textContent = 'Copy';
+      copyBtn.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(entry.payload || '');
+          copyBtn.textContent = 'Copied';
+          setTimeout(() => { copyBtn.textContent = 'Copy'; }, 900);
+        } catch {}
+      });
+
+      head.append(dir, peer, type, meta, copyBtn);
+
+      const payload = document.createElement('div');
+      payload.className = 'logPayload';
+      payload.textContent = entry.payload || '';
+
+      item.append(head, payload);
+      return item;
+    }
+
+    function renderFeedList() {
+      const filtered = feedLogs.filter(matchesFilters);
+      el.feedList.innerHTML = '';
+      if (filtered.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'feedEmpty';
+        empty.textContent = feedLogs.length === 0
+          ? 'No local WebSocket frames yet.'
+          : 'All buffered frames are hidden by active filters.';
+        el.feedList.appendChild(empty);
+        return;
+      }
+      const frag = document.createDocumentFragment();
+      // Newest frames on top for fast live inspection.
+      for (let i = filtered.length - 1; i >= 0; i--) {
+        frag.appendChild(buildLogRow(filtered[i]));
+      }
+      el.feedList.appendChild(frag);
+    }
+
+    function setTab(tab) {
+      activeTab = tab;
+      el.tabBtnCfg.classList.toggle('active', tab === 'cfg');
+      el.tabBtnFeed.classList.toggle('active', tab === 'feed');
+      el.paneCfg.classList.toggle('active', tab === 'cfg');
+      el.paneFeed.classList.toggle('active', tab === 'feed');
+      el.settingsPanel.classList.toggle('wide', tab === 'feed');
+      el.btnCfg.classList.toggle('active', el.settingsPanel.classList.contains('open') && tab === 'cfg');
+      el.btnFeed.classList.toggle('active', el.settingsPanel.classList.contains('open') && tab === 'feed');
+      if (tab === 'feed') {
+        renderStats();
+        renderFeedList();
+      }
+      requestAnimationFrame(syncWindowSize);
+    }
+
+    function togglePanel(targetTab) {
+      const isOpen = el.settingsPanel.classList.contains('open');
+      if (isOpen && activeTab === targetTab) {
+        el.settingsPanel.classList.remove('open');
+        el.btnCfg.classList.remove('active');
+        el.btnFeed.classList.remove('active');
+        requestAnimationFrame(syncWindowSize);
+        return;
+      }
+      el.settingsPanel.classList.add('open');
+      setTab(targetTab);
+    }
+
+    const copyTimers = new WeakMap();
+
+    async function copyWsToken(btnEl) {
+      if (!currentCfg || !currentCfg.ws_token) return;
+      try {
+        await navigator.clipboard.writeText(currentCfg.ws_token);
+      } catch {
+        return;
+      }
+      if (btnEl) {
+        if (!btnEl.dataset.origLabel) {
+          btnEl.dataset.origLabel = btnEl.textContent;
+        }
+        clearTimeout(copyTimers.get(btnEl));
+        btnEl.textContent = 'Copied!';
+        copyTimers.set(btnEl, setTimeout(() => {
+          btnEl.textContent = btnEl.dataset.origLabel;
+        }, 1000));
+      }
+    }
+
+    async function init() {
+      currentCfg = await App().GetConfig();
+      const tok = currentCfg.ws_token || '';
+      el.tokenBox.textContent = tok;
+      el.tokenBox.dataset.origLabel = tok;
+      el.inpWsToken.value = tok;
+      el.inpChatLog.value = currentCfg.chat_log_path || '';
+      el.inpBackupDir.value = currentCfg.saved_sessions_dir || '';
+
+      updateStatusUI(await App().GetStatus());
+      updateWatchKeysUI(await App().GetActiveWatchKeys());
+
+      feedLogs = (await App().GetWSLogs()) || [];
+      wsStats = (await App().GetWSLogStats()) || wsStats;
+      tailerStats = (await App().GetTailerStats()) || tailerStats;
+      renderStats();
+      requestAnimationFrame(syncWindowSize);
+
+      window.runtime.EventsOn('parser:status', updateStatusUI);
+      window.runtime.EventsOn('parser:watch_keys', updateWatchKeysUI);
+      window.runtime.EventsOn('tailer:stats', (st) => {
+        if (!st) return;
+        tailerStats = st;
+        renderStats();
+      });
+      window.runtime.EventsOn('ws:log', (entry) => {
+        if (!entry) return;
+        if (entry.dir === 'TX') {
+          wsStats.totalTx++;
+          wsStats.bytesTx += entry.bytes || 0;
+        } else {
+          wsStats.totalRx++;
+          wsStats.bytesRx += entry.bytes || 0;
+        }
+        renderStats();
+
+        if (feedPaused) return;
+        feedLogs.push(entry);
+        if (feedLogs.length > MAX_LOG_ITEMS) {
+          feedLogs.shift();
+        }
+        if (el.settingsPanel.classList.contains('open') && activeTab === 'feed') {
+          renderFeedList();
+        }
+      });
+      window.runtime.EventsOn('parser:lock', (locked) => {
+        document.body.classList.toggle('locked', Boolean(locked));
+      });
+      window.runtime.EventsOn('overlay:render', (p) => {
+        if (!p) return;
+        el.standby.style.display = 'none';
+        el.topStrip.classList.remove('pinned');
+        el.hudStyle.textContent = p.css || '';
+        el.hudRoot.innerHTML = p.html || '';
+        requestAnimationFrame(syncWindowSize);
+      });
+    }
+
+    el.hudRoot.addEventListener('click', (e) => {
+      const target = e.target.closest('[data-click]');
+      if (target) App().SendOverlayClick(target.getAttribute('data-click'));
+    });
+
+    el.tokenBox.addEventListener('click', () => copyWsToken(el.tokenBox));
+    el.inpWsToken.addEventListener('click', () => copyWsToken(el.btnCopyToken));
+    el.btnCopyToken.addEventListener('click', () => copyWsToken(el.btnCopyToken));
+
+    document.getElementById('btnLock').addEventListener('click', () => App().ToggleClickThrough());
+    document.getElementById('btnQuit').addEventListener('click', () => App().QuitApp());
+    el.btnCfg.addEventListener('click', () => togglePanel('cfg'));
+    el.btnFeed.addEventListener('click', () => togglePanel('feed'));
+    el.tabBtnCfg.addEventListener('click', () => setTab('cfg'));
+    el.tabBtnFeed.addEventListener('click', () => setTab('feed'));
+    document.getElementById('btnClosePanel').addEventListener('click', () => {
+      el.settingsPanel.classList.remove('open');
+      el.btnCfg.classList.remove('active');
+      el.btnFeed.classList.remove('active');
+      requestAnimationFrame(syncWindowSize);
+    });
+
+    el.chkHideRender.addEventListener('change', renderFeedList);
+    el.chkTxOnly.addEventListener('change', renderFeedList);
+    el.btnFeedPause.addEventListener('click', async () => {
+      feedPaused = !feedPaused;
+      el.btnFeedPause.textContent = feedPaused ? 'Resume' : 'Pause';
+      el.btnFeedPause.classList.toggle('warn', feedPaused);
+      if (!feedPaused) {
+        feedLogs = (await App().GetWSLogs()) || [];
+        renderFeedList();
+      }
+    });
+    el.btnFeedClear.addEventListener('click', async () => {
+      await App().ClearWSLogs();
+      feedLogs = [];
+      renderFeedList();
+    });
+
+    document.getElementById('btnPickLog').addEventListener('click', async () => {
+      const p = await App().PickChatLog();
+      if (p) el.inpChatLog.value = p;
+    });
+    document.getElementById('btnPickDir').addEventListener('click', async () => {
+      const d = await App().PickBackupDir();
+      if (d) el.inpBackupDir.value = d;
+    });
+    document.getElementById('btnSaveCfg').addEventListener('click', async () => {
+      if (!currentCfg) return;
+      currentCfg = await App().SaveConfig({
+        ...currentCfg,
+        chat_log_path: el.inpChatLog.value.trim(),
+        saved_sessions_dir: el.inpBackupDir.value.trim(),
+      });
+      el.settingsPanel.classList.remove('open');
+      el.btnCfg.classList.remove('active');
+      el.btnFeed.classList.remove('active');
+      requestAnimationFrame(syncWindowSize);
+    });
+
+    window.addEventListener('DOMContentLoaded', init);
+  </script>
+</body>
+</html>

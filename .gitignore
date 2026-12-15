@@ -1,0 +1,18 @@
+# Wails build output & compiled binaries
+build/
+bin/
+*.exe
+*.dll
+*.so
+*.dylib
+*.zip
+
+# Auto-generated Wails JS bindings (not required; index.html uses window.go directly)
+frontend/wailsjs/
+frontend/node_modules/
+
+# Local logs, configs & secrets
+*.log
+.env
+config.json
+config.local.json

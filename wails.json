@@ -1,0 +1,10 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "Entropic Parser",
+  "outputfilename": "Entropic-Parser-Desktop",
+  "frontend:install": "",
+  "frontend:build": "",
+  "author": {
+    "name": "Entropic Parser"
+  }
+}
