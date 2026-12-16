@@ -2,6 +2,15 @@
 
 > **Language / Langue :** [English](#english) · [Version FR](#version-fr)
 
+Changelog :
+
+## What's New in v0.1.2
+
+- **Multi-HUD Support (up to 3 simultaneous overlays):** HUD #1 remains the primary process (127.0.0.1 WS hub, `chat.log` tailer, whitelisted weapon hotkeys). Slots #2 and #3 are spawned on demand as lightweight satellite windows (`--hud-slot=2` / `--hud-slot=3`) that connect strictly over `127.0.0.1` using the same local token, stay hidden from the Windows taskbar (`WS_EX_TOOLWINDOW`), and save independent `(x, y)` coordinates in `config.json`.
+- **Synchronized Lock & Hover Hint:** `Ctrl + Shift + L` toggles click-through across all active HUDs at once. When locked, a lightweight Win32 bounding-box check (`GetCursorPos` + `GetWindowRect`) shows a `"Press CTRL + SHIFT + L to unlock"` hint on hover in the corner where lock was triggered.
+- **Dynamic Corner Toolbar & Live Resize:** The floating toolbar automatically snaps to the corner closest to your cursor, a dashed hover frame highlights window edges when unlocked, and resizing the window smoothly rescales the HUD.
+- **Audit Feed Parity:** Internal satellite frames are excluded from the WS Live Feed so browser traffic stays 1:1 with DevTools.
+
 ---
 
 ## English

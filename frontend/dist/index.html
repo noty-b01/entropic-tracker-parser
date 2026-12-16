@@ -6,6 +6,8 @@
   <style id="base-style">
     * { box-sizing: border-box; }
     html, body {
+      width: 100%;
+      height: 100%;
       margin: 0;
       padding: 0;
       background: transparent !important;
@@ -15,23 +17,80 @@
       user-select: none;
     }
 
+    /* Contour discret aux vrais bords de la fenetre au survol (masque si verrouille) */
+    body::after {
+      content: '';
+      position: fixed;
+      inset: 0;
+      border: 1.5px dashed rgba(56, 189, 248, 0.65);
+      border-radius: 10px;
+      background: linear-gradient(135deg, transparent calc(100% - 14px), rgba(56, 189, 248, 0.75) calc(100% - 14px));
+      box-shadow: inset 0 0 12px rgba(56, 189, 248, 0.14);
+      opacity: 0;
+      pointer-events: none;
+      z-index: 9990;
+      transition: opacity 0.14s ease;
+    }
+    body:hover::after { opacity: 1; }
+    body.locked::after { opacity: 0 !important; }
+
+    /* Barre flottante dynamique aux 4 coins */
     #topStrip {
+      position: fixed;
+      z-index: 9998;
       height: 28px;
       padding: 3px 4px;
       display: flex;
       align-items: center;
-      justify-content: flex-end;
       gap: 4px;
       background: transparent;
       opacity: 0;
       transition: opacity 0.14s ease;
       --wails-draggable: drag;
     }
+    #topStrip.pos-tl { top: 4px; left: 4px; right: auto; bottom: auto; }
+    #topStrip.pos-tr { top: 4px; right: 4px; left: auto; bottom: auto; }
+    #topStrip.pos-bl { bottom: 4px; left: 4px; right: auto; top: auto; }
+    #topStrip.pos-br { bottom: 4px; right: 4px; left: auto; top: auto; }
+
     body:hover #topStrip,
     #topStrip.pinned { opacity: 1; }
     body.locked #topStrip {
       opacity: 0 !important;
       pointer-events: none;
+    }
+
+    /* Pastille d'aide au survol en mode verrouille (positionnee dans l'angle du lock) */
+    #lockHint {
+      position: fixed;
+      z-index: 10005;
+      padding: 4px 10px;
+      border-radius: 6px;
+      background: rgba(8, 12, 22, 0.94);
+      border: 1px solid rgba(250, 204, 21, 0.65);
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.80);
+      color: #fde047;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.25px;
+      white-space: nowrap;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.14s ease;
+    }
+    #lockHint.pos-tl { top: 6px; left: 6px; right: auto; bottom: auto; }
+    #lockHint.pos-tr { top: 6px; right: 6px; left: auto; bottom: auto; }
+    #lockHint.pos-bl { bottom: 6px; left: 6px; right: auto; top: auto; }
+    #lockHint.pos-br { bottom: 6px; right: 6px; left: auto; top: auto; }
+    body.locked.lockedHover #lockHint { opacity: 1; }
+
+    body.satellite #standby,
+    body.satellite #settingsPanel,
+    body.satellite .primaryOnly {
+      display: none !important;
+    }
+    body:not(.satellite) .satOnly {
+      display: none !important;
     }
 
     .wBtn {
@@ -52,6 +111,12 @@
     .wBtn:hover { border-color: #00e5ff; color: #ffffff; }
     .wBtn.active { border-color: #38bdf8; color: #38bdf8; }
     .wDrag { cursor: move; --wails-draggable: drag; }
+    .slotBadge {
+      border-color: rgba(168, 85, 247, 0.65);
+      color: #e9d5ff;
+      cursor: move;
+      --wails-draggable: drag;
+    }
     .led {
       width: 7px;
       height: 7px;
@@ -62,6 +127,7 @@
     .led.ok { background: #22c55e; box-shadow: 0 0 6px #22c55e; }
 
     #standby {
+      margin-top: 32px;
       width: 440px;
       padding: 14px 16px;
       border-radius: 10px;
@@ -103,7 +169,7 @@
     #settingsPanel {
       display: none;
       position: fixed;
-      top: 30px;
+      top: 34px;
       right: 4px;
       z-index: 10000;
       width: 440px;
@@ -127,10 +193,7 @@
       margin-bottom: 10px;
       gap: 8px;
     }
-    .tabs {
-      display: flex;
-      gap: 6px;
-    }
+    .tabs { display: flex; gap: 6px; }
     .tabBtn {
       background: rgba(30, 41, 59, 0.85);
       border: 1px solid rgba(148, 163, 184, 0.28);
@@ -253,10 +316,7 @@
       gap: 4px;
       cursor: pointer;
     }
-    .feedActions {
-      display: flex;
-      gap: 5px;
-    }
+    .feedActions { display: flex; gap: 5px; }
     #feedList {
       height: 245px;
       overflow-y: auto;
@@ -338,20 +398,23 @@
   <style id="hud-style"></style>
 </head>
 <body>
-  <div id="topStrip" class="pinned">
+  <div id="topStrip" class="pinned pos-tr">
+    <span class="wBtn slotBadge satOnly" id="satSlotBadge">HUD #2</span>
     <span class="wBtn wDrag" title="Drag overlay">&#10021; Move</span>
-    <span class="wBtn" title="Bridge / Tracker connection status">
+    <span class="wBtn primaryOnly" title="Bridge / Tracker connection status">
       B<span id="ledB" class="led"></span> T<span id="ledT" class="led"></span>
     </span>
-    <button class="wBtn" id="btnLock" title="Toggle click-through mode (unlock with Ctrl+Shift+L)">&#128275;</button>
-    <button class="wBtn" id="btnFeed" title="Inspect live 127.0.0.1 WebSocket frames (RAM only)">Feed</button>
-    <button class="wBtn" id="btnCfg" title="Configure chat.log, backup folder, and local WS token">&#9881;</button>
-    <button class="wBtn" id="btnQuit" title="Quit Entropic Parser">&times;</button>
+    <button class="wBtn" id="btnLock" title="Toggle click-through mode for all HUDs (unlock with Ctrl+Shift+L)">&#128275;</button>
+    <button class="wBtn primaryOnly" id="btnFeed" title="Inspect live 127.0.0.1 WebSocket frames (RAM only)">Feed</button>
+    <button class="wBtn primaryOnly" id="btnCfg" title="Configure chat.log, backup folder, and local WS token">&#9881;</button>
+    <button class="wBtn primaryOnly" id="btnQuit" title="Quit Entropic Parser">&times;</button>
   </div>
+
+  <div id="lockHint" class="pos-tr">&#128274; Press CTRL + SHIFT + L to unlock</div>
 
   <div id="standby">
     <h2>
-      <span>&#128314; ENTROPIC PARSER v0.1.1</span>
+      <span>&#128314; ENTROPIC PARSER v0.1.2</span>
       <span style="font-size:11px; color:#94a3b8;" id="stPort">127.0.0.1:47391</span>
     </h2>
     <div class="row">
@@ -368,7 +431,7 @@
     </div>
     <div class="hint">
       Zero keys watched until the Tracker connects and opens them.<br/>
-      Overlay lock/unlock shortcut: <strong>Ctrl + Shift + L</strong>.
+      Supports up to 3 independent HUD overlays (locked/unlocked together with <strong>Ctrl + Shift + L</strong>).
     </div>
   </div>
 
@@ -453,7 +516,9 @@
     // Embedded overlay controller bridging the Wails Go backend and the rendered HUD.
     const App = () => window.go.main.App;
     const MAX_LOG_ITEMS = 200;
+    const VALID_CORNERS = new Set(['tl', 'tr', 'bl', 'br']);
 
+    let hudSlot = 1;
     let currentCfg = null;
     let activeTab = 'cfg';
     let feedPaused = false;
@@ -462,9 +527,18 @@
     let tailerStats = { forwarded: 0, discarded: 0 };
     let lastW = 0;
     let lastH = 0;
+    let ignoreResizeUntil = 0;
+    let userResizeTimer = null;
+    let baseRenderedW = 0;
+    let baseRenderedH = 0;
+    let currentHudScale = 1;
+    let activeCorner = 'tr';
+    let lockCorner = 'tr';
 
     const el = {
       topStrip: document.getElementById('topStrip'),
+      lockHint: document.getElementById('lockHint'),
+      satSlotBadge: document.getElementById('satSlotBadge'),
       standby: document.getElementById('standby'),
       settingsPanel: document.getElementById('settingsPanel'),
       hudRoot: document.getElementById('hudRoot'),
@@ -498,6 +572,24 @@
       feedList: document.getElementById('feedList'),
     };
 
+    function applyCornerClass(node, corner) {
+      if (!node || !VALID_CORNERS.has(corner)) return;
+      node.classList.remove('pos-tl', 'pos-tr', 'pos-bl', 'pos-br');
+      node.classList.add(`pos-${corner}`);
+    }
+
+    function setStripCorner(corner) {
+      if (!VALID_CORNERS.has(corner) || corner === activeCorner) return;
+      activeCorner = corner;
+      applyCornerClass(el.topStrip, corner);
+    }
+
+    function setLockHintCorner(corner) {
+      if (!VALID_CORNERS.has(corner)) return;
+      lockCorner = corner;
+      applyCornerClass(el.lockHint, corner);
+    }
+
     function formatBytes(n) {
       if (!n || n < 1024) return `${n || 0} B`;
       if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
@@ -515,24 +607,31 @@
 
     // Keeps the frameless Wails window tightly fitted to the active HUD or settings/feed panel.
     function syncWindowSize() {
-      const panelOpen = el.settingsPanel.classList.contains('open');
-      const target = el.hudRoot.firstElementChild || el.standby;
+      const isSat = hudSlot > 1;
+      const panelOpen = !isSat && el.settingsPanel.classList.contains('open');
+      const target = el.hudRoot.firstElementChild || (!isSat ? el.standby : null);
       if (!target) return;
 
       const rect = target.getBoundingClientRect();
       const chromeW = Math.min(32, Math.max(0, window.outerWidth - window.innerWidth));
       const chromeH = Math.min(48, Math.max(0, window.outerHeight - window.innerHeight));
       let w = Math.ceil(rect.width) + chromeW + 4;
-      let h = Math.ceil(rect.bottom) + chromeH + 8;
+      let h = Math.ceil(rect.bottom) + chromeH + 4;
 
       if (panelOpen) {
         const pRect = el.settingsPanel.getBoundingClientRect();
         w = Math.max(w, Math.ceil(pRect.width) + chromeW + 12);
         h = Math.max(h, Math.ceil(pRect.bottom) + chromeH + 12);
       }
-      if (w >= 320 && h >= 140 && (Math.abs(w - lastW) > 1 || Math.abs(h - lastH) > 1)) {
+      const minW = isSat ? 180 : (el.hudRoot.firstElementChild ? 180 : 320);
+      const minH = isSat ? 80 : (el.hudRoot.firstElementChild ? 80 : 140);
+      w = Math.max(minW, w);
+      h = Math.max(minH, h);
+
+      if (Math.abs(w - lastW) > 1 || Math.abs(h - lastH) > 1) {
         lastW = w;
         lastH = h;
+        ignoreResizeUntil = Date.now() + 260;
         App().ResizeOverlay(w, h);
       }
     }
@@ -670,6 +769,7 @@
         requestAnimationFrame(syncWindowSize);
         return;
       }
+      setStripCorner('tr');
       el.settingsPanel.classList.add('open');
       setTab(targetTab);
     }
@@ -696,6 +796,57 @@
     }
 
     async function init() {
+      hudSlot = (typeof App().GetSlot === 'function') ? Number(await App().GetSlot()) || 1 : 1;
+
+      window.runtime.EventsOn('parser:lock', (payload) => {
+        const isLocked = (payload && typeof payload === 'object')
+          ? Boolean(payload.locked)
+          : Boolean(payload);
+        const corner = (payload && typeof payload === 'object' && VALID_CORNERS.has(payload.corner))
+          ? payload.corner
+          : lockCorner;
+        setLockHintCorner(corner);
+        document.body.classList.toggle('locked', isLocked);
+        if (!isLocked) {
+          document.body.classList.remove('lockedHover');
+        }
+      });
+
+      window.runtime.EventsOn('parser:locked_hover', (hovered) => {
+        const show = Boolean(hovered) && document.body.classList.contains('locked');
+        document.body.classList.toggle('lockedHover', show);
+      });
+
+      window.runtime.EventsOn('overlay:render', (p) => {
+        if (!p) return;
+        if (hudSlot === 1) {
+          el.standby.style.display = 'none';
+        }
+        el.topStrip.classList.remove('pinned');
+        el.hudStyle.textContent = p.css || '';
+        el.hudRoot.innerHTML = p.html || '';
+        el.hudRoot.style.transform = '';
+        el.hudRoot.style.transformOrigin = 'top left';
+        const rootEl = el.hudRoot.querySelector('.etRoot');
+        const mScale = rootEl?.getAttribute('style')?.match(/--hud-scale:\s*([\d.]+)/);
+        currentHudScale = mScale ? (parseFloat(mScale[1]) || 1) : 1;
+        requestAnimationFrame(() => {
+          const box = el.hudRoot.firstElementChild?.getBoundingClientRect();
+          if (box && box.width > 0 && box.height > 0) {
+            baseRenderedW = box.width;
+            baseRenderedH = box.height;
+          }
+          syncWindowSize();
+        });
+      });
+
+      if (hudSlot > 1) {
+        document.body.classList.add('satellite');
+        el.satSlotBadge.textContent = `HUD #${hudSlot}`;
+        el.topStrip.classList.remove('pinned');
+        return;
+      }
+
       currentCfg = await App().GetConfig();
       const tok = currentCfg.ws_token || '';
       el.tokenBox.textContent = tok;
@@ -740,18 +891,28 @@
           renderFeedList();
         }
       });
-      window.runtime.EventsOn('parser:lock', (locked) => {
-        document.body.classList.toggle('locked', Boolean(locked));
-      });
-      window.runtime.EventsOn('overlay:render', (p) => {
-        if (!p) return;
-        el.standby.style.display = 'none';
-        el.topStrip.classList.remove('pinned');
-        el.hudStyle.textContent = p.css || '';
-        el.hudRoot.innerHTML = p.html || '';
-        requestAnimationFrame(syncWindowSize);
-      });
     }
+
+    // Deplace la barre flottante dans le coin le plus proche du curseur (avec zone morte + freeze au survol de la barre)
+    document.addEventListener('mousemove', (e) => {
+      if (document.body.classList.contains('locked')) return;
+      if (el.settingsPanel.classList.contains('open')) return;
+      if (!el.hudRoot.firstElementChild) return;
+      if (el.topStrip.matches(':hover')) return;
+
+      const midX = window.innerWidth / 2;
+      const midY = window.innerHeight / 2;
+      const dz = 14;
+
+      let v = activeCorner[0]; // 't' ou 'b'
+      let h = activeCorner[1]; // 'l' ou 'r'
+      if (e.clientY < midY - dz) v = 't';
+      else if (e.clientY > midY + dz) v = 'b';
+      if (e.clientX < midX - dz) h = 'l';
+      else if (e.clientX > midX + dz) h = 'r';
+
+      setStripCorner(`${v}${h}`);
+    });
 
     el.hudRoot.addEventListener('click', (e) => {
       const target = e.target.closest('[data-click]');
@@ -762,7 +923,13 @@
     el.inpWsToken.addEventListener('click', () => copyWsToken(el.btnCopyToken));
     el.btnCopyToken.addEventListener('click', () => copyWsToken(el.btnCopyToken));
 
-    document.getElementById('btnLock').addEventListener('click', () => App().ToggleClickThrough());
+    document.getElementById('btnLock').addEventListener('click', () => {
+      if (typeof App().ToggleClickThroughAt === 'function') {
+        App().ToggleClickThroughAt(activeCorner);
+      } else {
+        App().ToggleClickThrough();
+      }
+    });
     document.getElementById('btnQuit').addEventListener('click', () => App().QuitApp());
     el.btnCfg.addEventListener('click', () => togglePanel('cfg'));
     el.btnFeed.addEventListener('click', () => togglePanel('feed'));
@@ -811,6 +978,32 @@
       el.btnCfg.classList.remove('active');
       el.btnFeed.classList.remove('active');
       requestAnimationFrame(syncWindowSize);
+    });
+
+    window.addEventListener('resize', () => {
+      if (Date.now() < ignoreResizeUntil) return;
+      if (!el.hudRoot.firstElementChild || baseRenderedW <= 0 || baseRenderedH <= 0) return;
+      if (el.settingsPanel.classList.contains('open')) return;
+
+      const availW = Math.max(160, window.innerWidth - 4);
+      const availH = Math.max(60, window.innerHeight - 4);
+      const ratio = Math.min(availW / baseRenderedW, availH / baseRenderedH);
+      const targetScale = Math.max(0.5, Math.min(1.4, currentHudScale * ratio));
+      const visualRatio = targetScale / currentHudScale;
+
+      el.hudRoot.style.transformOrigin = 'top left';
+      el.hudRoot.style.transform = `scale(${visualRatio.toFixed(4)})`;
+
+      clearTimeout(userResizeTimer);
+      userResizeTimer = setTimeout(() => {
+        const snapped = Math.round(targetScale * 20) / 20;
+        if (Math.abs(snapped - currentHudScale) >= 0.01) {
+          App().SendOverlayClick(`setScale:${snapped.toFixed(2)}`);
+        } else {
+          el.hudRoot.style.transform = '';
+          syncWindowSize();
+        }
+      }, 180);
     });
 
     window.addEventListener('DOMContentLoaded', init);

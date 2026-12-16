@@ -21,17 +21,24 @@ const (
 	minOverlayHeight     = 180
 )
 
+// WindowPos stores the last on-screen coordinates of an overlay HUD slot.
+type WindowPos struct {
+	X int `json:"x"`
+	Y int `json:"y"`
+}
+
 // Config holds all user-editable settings and the locally generated WebSocket token.
 // Weapon hotkeys are intentionally NOT persisted on disk: they are declared
 // dynamically in RAM by the connected tracker web app and cleared on disconnect.
 type Config struct {
-	WSPort           int      `json:"ws_port"`
-	WSToken          string   `json:"ws_token"`
-	ChatLogPath      string   `json:"chat_log_path"`
-	SavedSessionsDir string   `json:"saved_sessions_dir"`
-	WatchKeys        []string `json:"watch_keys,omitempty"`
-	OverlayWidth     int      `json:"overlay_width"`
-	OverlayHeight    int      `json:"overlay_height"`
+	WSPort           int                  `json:"ws_port"`
+	WSToken          string               `json:"ws_token"`
+	ChatLogPath      string               `json:"chat_log_path"`
+	SavedSessionsDir string               `json:"saved_sessions_dir"`
+	WatchKeys        []string             `json:"watch_keys,omitempty"`
+	OverlayWidth     int                  `json:"overlay_width"`
+	OverlayHeight    int                  `json:"overlay_height"`
+	HUDPositions     map[string]WindowPos `json:"hud_positions,omitempty"`
 }
 
 // Store provides thread-safe read/write access to the on-disk JSON configuration.
@@ -41,8 +48,6 @@ type Store struct {
 	cfg  Config
 }
 
-// defaultChatLogPath resolves the standard Entropia Universe chat.log location
-// relative to the current user's home directory.
 func defaultChatLogPath() string {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -51,14 +56,23 @@ func defaultChatLogPath() string {
 	return filepath.Join(home, "Documents", "Entropia Universe", "chat.log")
 }
 
-// generateToken creates a cryptographically random 128-bit hex token used to
-// authenticate local WebSocket connections on 127.0.0.1.
 func generateToken() (string, error) {
 	buf := make([]byte, 16)
 	if _, err := rand.Read(buf); err != nil {
 		return "", fmt.Errorf("failed to generate local WS token: %w", err)
 	}
 	return hex.EncodeToString(buf), nil
+}
+
+func clonePositions(src map[string]WindowPos) map[string]WindowPos {
+	if len(src) == 0 {
+		return map[string]WindowPos{}
+	}
+	out := make(map[string]WindowPos, len(src))
+	for k, v := range src {
+		out[k] = v
+	}
+	return out
 }
 
 func defaultConfig() (Config, error) {
@@ -74,6 +88,7 @@ func defaultConfig() (Config, error) {
 		WatchKeys:        []string{},
 		OverlayWidth:     defaultOverlayWidth,
 		OverlayHeight:    defaultOverlayHeight,
+		HUDPositions:     map[string]WindowPos{},
 	}, nil
 }
 
@@ -99,7 +114,6 @@ func Load() (*Store, error) {
 		_ = json.Unmarshal(data, &cfg)
 	}
 
-	// Sanitize fields against corrupted or hand-edited values.
 	if cfg.WSPort <= 0 || cfg.WSPort > 65535 {
 		cfg.WSPort = defaultWSPort
 	}
@@ -110,7 +124,6 @@ func Load() (*Store, error) {
 		}
 		cfg.WSToken = tok
 	}
-	// Always start with 0 weapon hotkeys (strict Option B).
 	cfg.WatchKeys = []string{}
 
 	if cfg.OverlayWidth < minOverlayWidth {
@@ -119,6 +132,7 @@ func Load() (*Store, error) {
 	if cfg.OverlayHeight < minOverlayHeight {
 		cfg.OverlayHeight = defaultOverlayHeight
 	}
+	cfg.HUDPositions = clonePositions(cfg.HUDPositions)
 
 	s := &Store{path: cfgPath, cfg: cfg}
 	_ = s.Save(cfg)
@@ -131,7 +145,35 @@ func (s *Store) Get() Config {
 	defer s.mu.RUnlock()
 	cp := s.cfg
 	cp.WatchKeys = []string{}
+	cp.HUDPositions = clonePositions(s.cfg.HUDPositions)
 	return cp
+}
+
+// GetHUDPosition returns the saved (x, y) coordinates for the given slot if present.
+func (s *Store) GetHUDPosition(slot int) (WindowPos, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	pos, ok := s.cfg.HUDPositions[fmt.Sprintf("%d", slot)]
+	return pos, ok
+}
+
+// SetHUDPosition updates and persists the coordinates of a single HUD slot.
+func (s *Store) SetHUDPosition(slot int, x, y int) error {
+	if slot < 1 || slot > 3 {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.cfg.HUDPositions == nil {
+		s.cfg.HUDPositions = map[string]WindowPos{}
+	}
+	key := fmt.Sprintf("%d", slot)
+	if cur, ok := s.cfg.HUDPositions[key]; ok && cur.X == x && cur.Y == y {
+		return nil
+	}
+	s.cfg.HUDPositions[key] = WindowPos{X: x, Y: y}
+	return s.writeLocked()
 }
 
 // Save updates the in-memory configuration and persists it atomically to disk.
@@ -145,16 +187,26 @@ func (s *Store) Save(next Config) error {
 	if next.WSToken == "" {
 		next.WSToken = s.cfg.WSToken
 	}
-	// Never persist weapon hotkeys to disk.
+	if len(next.HUDPositions) == 0 && len(s.cfg.HUDPositions) > 0 {
+		next.HUDPositions = clonePositions(s.cfg.HUDPositions)
+	} else {
+		next.HUDPositions = clonePositions(next.HUDPositions)
+	}
 	next.WatchKeys = nil
+	s.cfg = next
 
-	raw, err := json.MarshalIndent(next, "", "  ")
+	return s.writeLocked()
+}
+
+func (s *Store) writeLocked() error {
+	toWrite := s.cfg
+	toWrite.WatchKeys = nil
+
+	raw, err := json.MarshalIndent(toWrite, "", "  ")
 	if err != nil {
 		return err
 	}
 
-	// Write to a temporary file in the same directory and rename atomically
-	// to prevent partial/corrupted config files on unexpected shutdown.
 	dir := filepath.Dir(s.path)
 	tmpFile, err := os.CreateTemp(dir, ".config-*.tmp")
 	if err != nil {
@@ -178,7 +230,6 @@ func (s *Store) Save(next Config) error {
 		return err
 	}
 
-	next.WatchKeys = []string{}
-	s.cfg = next
+	s.cfg.WatchKeys = []string{}
 	return nil
 }

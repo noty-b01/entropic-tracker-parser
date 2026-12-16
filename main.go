@@ -1,11 +1,13 @@
 // Entropic Parser is the Open Source local desktop companion for Entropic Tracker.
-// It hosts a transparent always-on-top Wails overlay, tails Entropia Universe's
-// chat.log locally, watches whitelisted weapon hotkeys, and bridges everything
-// strictly over 127.0.0.1.
+// It hosts up to 3 transparent always-on-top Wails overlays (1 primary + 2
+// on-demand satellites via --hud-slot=2/3), tails Entropia Universe's chat.log
+// locally, watches whitelisted weapon hotkeys, and bridges everything strictly
+// over 127.0.0.1.
 package main
 
 import (
 	"embed"
+	"flag"
 	"log"
 
 	"github.com/wailsapp/wails/v2"
@@ -18,14 +20,26 @@ import (
 var assets embed.FS
 
 func main() {
-	app := NewApp()
+	slotFlag := flag.Int("hud-slot", 1, "HUD overlay slot (1=primary, 2-3=secondary satellite)")
+	flag.Parse()
+
+	slot := *slotFlag
+	if slot < 1 || slot > 3 {
+		slot = 1
+	}
+
+	app := NewApp(slot)
+	initW, initH := 460, 220
+	if slot > 1 {
+		initW, initH = 340, 160
+	}
 
 	err := wails.Run(&options.App{
-		Title:            AppWindowTitle,
-		Width:            460,
-		Height:           220,
-		MinWidth:         320,
-		MinHeight:        140,
+		Title:            WindowTitleForSlot(slot),
+		Width:            initW,
+		Height:           initH,
+		MinWidth:         180,
+		MinHeight:        80,
 		Frameless:        true,
 		AlwaysOnTop:      true,
 		BackgroundColour: &options.RGBA{R: 0, G: 0, B: 0, A: 0},

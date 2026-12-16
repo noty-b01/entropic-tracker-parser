@@ -1,6 +1,6 @@
 // Package ws implements the localhost-only (127.0.0.1) WebSocket hub that links
-// the three local components: entropic-parser, entropic-bridge (browser
-// extension), and the Entropic Tracker web app.
+// the local components: entropic-parser (primary + optional HUD slot 2/3
+// satellites), entropic-bridge (browser extension), and the Entropic Tracker web app.
 //
 // Security model:
 //   - Binds strictly to 127.0.0.1 (never reachable from the LAN or Internet).
@@ -8,8 +8,8 @@
 //     (verified in constant time).
 //   - Enforces an explicit Origin allowlist for browser extensions, localhost,
 //     and *.entropic-tracker.com.
-//   - Enforces strict role separation between "bridge" and "tracker" clients.
-//   - Keeps an in-memory audit ring buffer of every JSON frame sent/received
+//   - Enforces strict role separation between "bridge", "tracker", and internal "overlay" clients.
+//   - Keeps an in-memory audit ring buffer of browser JSON frames sent/received
 //     so users can cross-check live traffic 1:1 against browser DevTools.
 package ws
 
@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -30,7 +31,7 @@ import (
 )
 
 // ProtocolVersion identifies the local WebSocket protocol version reported in "hello".
-const ProtocolVersion = "0.1.1"
+const ProtocolVersion = "0.1.2"
 
 const (
 	maxLogEntries      = 200
@@ -67,13 +68,17 @@ type LogStats struct {
 }
 
 // OverlayRenderPayload carries pre-rendered HUD HTML and CSS from the web app.
+// Slot defaults to 1 (primary HUD). Slots 2 and 3 target secondary HUD windows.
 type OverlayRenderPayload struct {
-	HTML string `json:"html"`
-	CSS  string `json:"css"`
+	Slot    int    `json:"slot,omitempty"`
+	Visible *bool  `json:"visible,omitempty"`
+	HTML    string `json:"html"`
+	CSS     string `json:"css"`
 }
 
-// OverlayControlPayload allows the web app to toggle click-through or resize the HUD window.
+// OverlayControlPayload allows the web app to toggle click-through or resize a HUD window.
 type OverlayControlPayload struct {
+	Slot         int   `json:"slot,omitempty"`
 	ClickThrough *bool `json:"clickThrough,omitempty"`
 	Width        int   `json:"width,omitempty"`
 	Height       int   `json:"height,omitempty"`
@@ -88,6 +93,7 @@ type Status struct {
 
 type client struct {
 	role string
+	slot int
 	conn *websocket.Conn
 	mu   sync.Mutex
 }
@@ -101,12 +107,15 @@ func (c *client) writeRaw(raw []byte) error {
 
 // Callbacks bridges WebSocket events back into the Wails application layer.
 type Callbacks struct {
-	OnOverlayRender  func(p OverlayRenderPayload)
-	OnOverlayControl func(p OverlayControlPayload)
-	OnStatusChange   func(s Status)
-	OnWSLog          func(entry LogEntry)
-	GetWatchKeys     func() []string
-	OnSetWatchKeys   func(keys []string) []string
+	OnOverlayRender     func(p OverlayRenderPayload)
+	OnOverlayControl    func(p OverlayControlPayload)
+	OnOverlayConnected  func(slot int)
+	OnOverlayPos        func(slot int, x int, y int)
+	OnOverlayLockToggle func(corner string)
+	OnStatusChange      func(s Status)
+	OnWSLog             func(entry LogEntry)
+	GetWatchKeys        func() []string
+	OnSetWatchKeys      func(keys []string) []string
 }
 
 // Hub manages localhost WebSocket connections and message routing.
@@ -185,6 +194,18 @@ func (h *Hub) Status() Status {
 	return st
 }
 
+// HasOverlay reports whether a secondary HUD satellite is connected for slot.
+func (h *Hub) HasOverlay(slot int) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for c := range h.clients {
+		if c.role == "overlay" && c.slot == slot {
+			return true
+		}
+	}
+	return false
+}
+
 // Logs returns a chronological copy of the in-memory WS audit buffer.
 func (h *Hub) Logs() []LogEntry {
 	h.logMu.RLock()
@@ -220,6 +241,9 @@ func truncateUTF8(b []byte, limit int) (string, bool) {
 }
 
 func (h *Hub) recordLog(dir, peer string, msg Message, raw []byte) {
+	if peer == "overlay" {
+		return
+	}
 	payload, truncated := truncateUTF8(raw, maxLogPayloadBytes)
 
 	h.logMu.Lock()
@@ -317,8 +341,18 @@ func (h *Hub) handleWS(w http.ResponseWriter, r *http.Request) {
 	}
 
 	role := q.Get("role")
-	if role != "bridge" && role != "tracker" {
-		http.Error(w, "invalid role (expected bridge or tracker)", http.StatusBadRequest)
+	slot := 0
+	switch role {
+	case "bridge", "tracker":
+	case "overlay":
+		n, err := strconv.Atoi(q.Get("slot"))
+		if err != nil || n < 2 || n > 3 {
+			http.Error(w, "invalid overlay slot (expected 2 or 3)", http.StatusBadRequest)
+			return
+		}
+		slot = n
+	default:
+		http.Error(w, "invalid role (expected bridge, tracker or overlay)", http.StatusBadRequest)
 		return
 	}
 
@@ -328,11 +362,18 @@ func (h *Hub) handleWS(w http.ResponseWriter, r *http.Request) {
 	}
 	conn.SetReadLimit(fsguard.MaxFileBytes + 65536)
 
-	c := &client{role: role, conn: conn}
+	c := &client{role: role, slot: slot, conn: conn}
 	h.mu.Lock()
 	h.clients[c] = struct{}{}
 	h.mu.Unlock()
-	h.notifyStatus()
+
+	if role == "overlay" {
+		if h.cb.OnOverlayConnected != nil {
+			h.cb.OnOverlayConnected(slot)
+		}
+	} else {
+		h.notifyStatus()
+	}
 
 	if role == "tracker" {
 		watchKeys := []string{}
@@ -343,6 +384,8 @@ func (h *Hub) handleWS(w http.ResponseWriter, r *http.Request) {
 			"version":         ProtocolVersion,
 			"bridgeConnected": h.Status().BridgeConnected,
 			"watchKeys":       watchKeys,
+			"multiHud":        true,
+			"maxHudSlots":     3,
 		}))
 	}
 
@@ -351,7 +394,9 @@ func (h *Hub) handleWS(w http.ResponseWriter, r *http.Request) {
 		delete(h.clients, c)
 		h.mu.Unlock()
 		_ = conn.Close()
-		h.notifyStatus()
+		if role != "overlay" {
+			h.notifyStatus()
+		}
 	}()
 
 	for {
@@ -381,16 +426,53 @@ func (h *Hub) dispatch(sender *client, msg Message) {
 			h.forwardRaw("tracker", msg)
 		}
 
+	case "overlay":
+		// Secondary HUD satellite processes forward interactive clicks, saved coordinates, and lock toggles.
+		switch msg.Type {
+		case "overlay_click":
+			var p struct {
+				Action string `json:"action"`
+			}
+			if json.Unmarshal(msg.Payload, &p) == nil && p.Action != "" {
+				h.SendToRole("tracker", "overlay_click", map[string]any{
+					"slot":   sender.slot,
+					"action": p.Action,
+				})
+			}
+		case "overlay_pos":
+			var p struct {
+				X int `json:"x"`
+				Y int `json:"y"`
+			}
+			if json.Unmarshal(msg.Payload, &p) == nil && h.cb.OnOverlayPos != nil {
+				h.cb.OnOverlayPos(sender.slot, p.X, p.Y)
+			}
+		case "overlay_lock_toggle":
+			var p struct {
+				Corner string `json:"corner"`
+			}
+			_ = json.Unmarshal(msg.Payload, &p)
+			if h.cb.OnOverlayLockToggle != nil {
+				h.cb.OnOverlayLockToggle(p.Corner)
+			}
+		}
+
 	case "tracker":
 		switch msg.Type {
 		case "overlay_render":
 			var p OverlayRenderPayload
 			if json.Unmarshal(msg.Payload, &p) == nil && h.cb.OnOverlayRender != nil {
+				if p.Slot <= 0 {
+					p.Slot = 1
+				}
 				h.cb.OnOverlayRender(p)
 			}
 		case "overlay_control":
 			var p OverlayControlPayload
 			if json.Unmarshal(msg.Payload, &p) == nil && h.cb.OnOverlayControl != nil {
+				if p.Slot <= 0 {
+					p.Slot = 1
+				}
 				h.cb.OnOverlayControl(p)
 			}
 		case "bridge_command":
@@ -468,6 +550,54 @@ func (h *Hub) handleFS(c *client, msg Message) {
 // SendToRole marshals payload and broadcasts it to every client matching role.
 func (h *Hub) SendToRole(role string, msgType string, payload any) {
 	h.forwardRaw(role, mustMessage(msgType, "", payload))
+}
+
+// SendToOverlay sends a message to the secondary HUD satellite(s) matching slot.
+func (h *Hub) SendToOverlay(slot int, msgType string, payload any) bool {
+	msg := mustMessage(msgType, "", payload)
+	raw, err := json.Marshal(msg)
+	if err != nil {
+		return false
+	}
+
+	h.mu.RLock()
+	targets := make([]*client, 0, 2)
+	for c := range h.clients {
+		if c.role == "overlay" && c.slot == slot {
+			targets = append(targets, c)
+		}
+	}
+	h.mu.RUnlock()
+
+	sent := false
+	for _, c := range targets {
+		if err := c.writeRaw(raw); err == nil {
+			sent = true
+		}
+	}
+	return sent
+}
+
+// BroadcastOverlays sends a message to all connected secondary HUD satellites.
+func (h *Hub) BroadcastOverlays(msgType string, payload any) {
+	msg := mustMessage(msgType, "", payload)
+	raw, err := json.Marshal(msg)
+	if err != nil {
+		return
+	}
+
+	h.mu.RLock()
+	targets := make([]*client, 0, 4)
+	for c := range h.clients {
+		if c.role == "overlay" {
+			targets = append(targets, c)
+		}
+	}
+	h.mu.RUnlock()
+
+	for _, c := range targets {
+		_ = c.writeRaw(raw)
+	}
 }
 
 func (h *Hub) forwardRaw(role string, msg Message) {
