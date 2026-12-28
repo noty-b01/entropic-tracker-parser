@@ -1,8 +1,8 @@
 //go:build windows
 
-// Package win32 provides lightweight Win32 window-style helpers used to keep
-// Wails overlay windows always-on-top, click-through, and taskbar-clean over
-// borderless/windowed games.
+// Package win32 provides lightweight Win32 window-style and positioning helpers
+// used to keep Wails overlay windows always-on-top, click-through, taskbar-clean,
+// and snapped cleanly within visible screen work areas.
 package win32
 
 import (
@@ -12,14 +12,16 @@ import (
 )
 
 var (
-	user32                = syscall.NewLazyDLL("user32.dll")
-	procFindWindowW       = user32.NewProc("FindWindowW")
-	procIsWindow          = user32.NewProc("IsWindow")
-	procGetWindowLongPtrW = user32.NewProc("GetWindowLongPtrW")
-	procSetWindowLongPtrW = user32.NewProc("SetWindowLongPtrW")
-	procSetWindowPos      = user32.NewProc("SetWindowPos")
-	procGetCursorPos      = user32.NewProc("GetCursorPos")
-	procGetWindowRect     = user32.NewProc("GetWindowRect")
+	user32                    = syscall.NewLazyDLL("user32.dll")
+	procFindWindowW           = user32.NewProc("FindWindowW")
+	procIsWindow              = user32.NewProc("IsWindow")
+	procGetWindowLongPtrW     = user32.NewProc("GetWindowLongPtrW")
+	procSetWindowLongPtrW     = user32.NewProc("SetWindowLongPtrW")
+	procSetWindowPos          = user32.NewProc("SetWindowPos")
+	procGetCursorPos          = user32.NewProc("GetCursorPos")
+	procGetWindowRect         = user32.NewProc("GetWindowRect")
+	procSystemParametersInfoW = user32.NewProc("SystemParametersInfoW")
+	procMonitorFromPoint      = user32.NewProc("MonitorFromPoint")
 )
 
 const (
@@ -35,12 +37,27 @@ const (
 	swpNoMove       = 0x0002
 	swpNoActivate   = 0x0010
 	swpFrameChanged = 0x0020
+
+	spiGetWorkArea       = 0x0030
+	monitorDefaultToNull = 0
 )
 
 var (
 	hwndMu      sync.Mutex
 	cachedHwnds = make(map[string]uintptr)
 )
+
+type winPoint struct {
+	X int32
+	Y int32
+}
+
+type winRect struct {
+	Left   int32
+	Top    int32
+	Right  int32
+	Bottom int32
+}
 
 func isValidWindow(hwnd uintptr) bool {
 	if hwnd == 0 {
@@ -50,8 +67,6 @@ func isValidWindow(hwnd uintptr) bool {
 	return r != 0
 }
 
-// resolveHwnd returns a cached HWND for windowTitle, re-querying FindWindowW
-// only if the handle has not been resolved yet or is no longer valid.
 func resolveHwnd(windowTitle string) uintptr {
 	hwndMu.Lock()
 	defer hwndMu.Unlock()
@@ -59,7 +74,6 @@ func resolveHwnd(windowTitle string) uintptr {
 	if hwnd, ok := cachedHwnds[windowTitle]; ok && isValidWindow(hwnd) {
 		return hwnd
 	}
-
 	titlePtr, err := syscall.UTF16PtrFromString(windowTitle)
 	if err != nil {
 		return 0
@@ -78,7 +92,6 @@ func SetToolWindow(windowTitle string) bool {
 	if hwnd == 0 {
 		return false
 	}
-
 	exStyle, _, _ := procGetWindowLongPtrW.Call(hwnd, gwlExStyle)
 	exStyle |= wsExToolWindow
 	exStyle &^= wsExAppWindow
@@ -94,7 +107,6 @@ func SetClickThrough(windowTitle string, enabled bool) bool {
 	if hwnd == 0 {
 		return false
 	}
-
 	exStyle, _, _ := procGetWindowLongPtrW.Call(hwnd, gwlExStyle)
 	if enabled {
 		exStyle |= wsExLayered | wsExTransparent | wsExNoActivate
@@ -115,16 +127,76 @@ func KeepTopmost(windowTitle string) {
 	procSetWindowPos.Call(hwnd, hwndTopmost, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoActivate)
 }
 
-type winPoint struct {
-	X int32
-	Y int32
+// GetWindowSize returns the current pixel width and height of windowTitle.
+func GetWindowSize(windowTitle string) (w, h int, ok bool) {
+	hwnd := resolveHwnd(windowTitle)
+	if hwnd == 0 {
+		return 0, 0, false
+	}
+	var rc winRect
+	if r, _, _ := procGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&rc))); r == 0 {
+		return 0, 0, false
+	}
+	return int(rc.Right - rc.Left), int(rc.Bottom - rc.Top), true
 }
 
-type winRect struct {
-	Left   int32
-	Top    int32
-	Right  int32
-	Bottom int32
+// WorkArea returns the primary monitor usable area excluding the taskbar.
+func WorkArea() (left, top, right, bottom int, ok bool) {
+	var rc winRect
+	r, _, _ := procSystemParametersInfoW.Call(spiGetWorkArea, 0, uintptr(unsafe.Pointer(&rc)), 0)
+	if r == 0 {
+		return 0, 0, 0, 0, false
+	}
+	return int(rc.Left), int(rc.Top), int(rc.Right), int(rc.Bottom), true
+}
+
+// IsPointVisible returns true if (x, y) lies inside any currently connected monitor.
+func IsPointVisible(x, y int) bool {
+	packed := uintptr(uint32(int32(x))) | (uintptr(uint32(int32(y))) << 32)
+	hmon, _, _ := procMonitorFromPoint.Call(packed, monitorDefaultToNull)
+	return hmon != 0
+}
+
+// ComputeSnapCoords calculates target (x, y) coordinates for tl/tr/bl/br/center presets.
+func ComputeSnapCoords(preset string, workL, workT, workR, workB, winW, winH, margin int) (x, y int) {
+	if winW < 0 {
+		winW = 0
+	}
+	if winH < 0 {
+		winH = 0
+	}
+	maxX := workR - winW - margin
+	maxY := workB - winH - margin
+	minX := workL + margin
+	minY := workT + margin
+	if maxX < minX {
+		maxX = minX
+	}
+	if maxY < minY {
+		maxY = minY
+	}
+	switch preset {
+	case "tl":
+		return minX, minY
+	case "tr":
+		return maxX, minY
+	case "bl":
+		return minX, maxY
+	case "br":
+		return maxX, maxY
+	case "center":
+		cx := workL + (workR-workL-winW)/2
+		cy := workT + (workB-workT-winH)/2
+		if cx < minX {
+			cx = minX
+		}
+		if cy < minY {
+			cy = minY
+		}
+		return cx, cy
+	default:
+		return minX, minY
+	}
 }
 
 // IsCursorOver returns true if the global mouse cursor is inside windowTitle's

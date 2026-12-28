@@ -16,6 +16,9 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/options/windows"
 )
 
+// AppVersion is the single source of truth for the Parser desktop version.
+const AppVersion = "0.1.3"
+
 //go:embed all:frontend/dist
 var assets embed.FS
 
@@ -29,7 +32,7 @@ func main() {
 	}
 
 	app := NewApp(slot)
-	initW, initH := 460, 220
+	initW, initH := 460, 260
 	if slot > 1 {
 		initW, initH = 340, 160
 	}

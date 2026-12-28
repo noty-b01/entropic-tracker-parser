@@ -11,10 +11,9 @@
 //     num*, num+, num-, num., num/], and function keys [f1-f12] (with optional
 //     ctrl/shift/alt modifiers) can ever be watched.
 //   - Hard cap of MaxWatchedKeys (12) simultaneous slots.
-//   - Alphabetic keys are never accepted or transmitted, preventing any
-//     general-purpose keylogging behavior.
-//   - Ctrl+Shift+L is handled strictly inside the binary to toggle overlay
-//     click-through mode and is never emitted over WebSocket.
+//   - Alphabetic keys are NEVER accepted, monitored, or transmitted.
+//   - The local overlay lock toggle defaults to Ctrl+Shift+F12 (configurable
+//     among non-alphabetic F9-F12 presets) and never leaves the binary.
 package keywatcher
 
 import (
@@ -29,6 +28,9 @@ import (
 // MaxWatchedKeys caps the number of active weapon hotkey bindings.
 const MaxWatchedKeys = 12
 
+// DefaultLockShortcut is the default non-alphabetic click-through toggle.
+const DefaultLockShortcut = "ctrl+shift+f12"
+
 var (
 	user32               = syscall.NewLazyDLL("user32.dll")
 	procGetAsyncKeyState = user32.NewProc("GetAsyncKeyState")
@@ -38,8 +40,33 @@ const (
 	vkShift   = 0x10
 	vkControl = 0x11
 	vkAlt     = 0x12
-	vkKeyL    = 0x4C // Reserved exclusively for the local Ctrl+Shift+L overlay lock toggle.
 )
+
+var allowedLockShortcuts = map[string]int{
+	"ctrl+shift+f9":  0x78, // VK_F9
+	"ctrl+shift+f10": 0x79, // VK_F10
+	"ctrl+shift+f11": 0x7A, // VK_F11
+	"ctrl+shift+f12": 0x7B, // VK_F12
+}
+
+// NormalizeLockShortcut validates and normalizes a lock toggle preset.
+func NormalizeLockShortcut(raw string) string {
+	clean := strings.ToLower(strings.TrimSpace(raw))
+	if _, ok := allowedLockShortcuts[clean]; ok {
+		return clean
+	}
+	return DefaultLockShortcut
+}
+
+// FormatLockShortcut formats a normalized preset for UI display (e.g. "CTRL + SHIFT + F12").
+func FormatLockShortcut(raw string) string {
+	norm := NormalizeLockShortcut(raw)
+	parts := strings.Split(norm, "+")
+	for i, p := range parts {
+		parts[i] = strings.ToUpper(p)
+	}
+	return strings.Join(parts, " + ")
+}
 
 var allowedKeys = buildAllowedKeys()
 
@@ -51,13 +78,11 @@ func buildAllowedKeys() map[string]int {
 		"num.": 0x6E,
 		"num/": 0x6F,
 	}
-	// Top-row digits [0-9] (AZERTY & QWERTY compatible) + Numpad [num0-num9].
 	for i := 0; i <= 9; i++ {
 		d := strconv.Itoa(i)
 		m[d] = 0x30 + i
 		m["num"+d] = 0x60 + i
 	}
-	// Function keys [f1-f12].
 	for i := 1; i <= 12; i++ {
 		m["f"+strconv.Itoa(i)] = 0x6F + i
 	}
@@ -65,7 +90,7 @@ func buildAllowedKeys() map[string]int {
 }
 
 type watchedKey struct {
-	name  string // Canonical spec, e.g. "1", "f4", "num3", "shift+1", "ctrl+num+"
+	name  string
 	vk    int
 	ctrl  bool
 	shift bool
@@ -80,7 +105,6 @@ func parseKeySpec(raw string) (watchedKey, bool) {
 		return watchedKey{}, false
 	}
 
-	// Temporarily escape "num+" before splitting on modifier separator "+".
 	const plusToken = "__NUMPLUS__"
 	clean = strings.ReplaceAll(clean, "num+", plusToken)
 	parts := strings.Split(clean, "+")
@@ -140,6 +164,8 @@ type Watcher struct {
 	mu           sync.Mutex
 	keys         []watchedKey
 	listening    bool
+	lockShortcut string
+	lockVK       int
 	lockComboDn  bool
 	onKey        func(key string)
 	onToggleLock func()
@@ -148,6 +174,8 @@ type Watcher struct {
 // New constructs a Watcher with listening disabled and zero initial keys.
 func New(keys []string, onKey func(key string), onToggleLock func()) *Watcher {
 	w := &Watcher{
+		lockShortcut: DefaultLockShortcut,
+		lockVK:       allowedLockShortcuts[DefaultLockShortcut],
 		onKey:        onKey,
 		onToggleLock: onToggleLock,
 	}
@@ -157,8 +185,27 @@ func New(keys []string, onKey func(key string), onToggleLock func()) *Watcher {
 	return w
 }
 
+// SetLockShortcut switches the local click-through shortcut among F9-F12 presets.
+func (w *Watcher) SetLockShortcut(raw string) string {
+	norm := NormalizeLockShortcut(raw)
+	w.mu.Lock()
+	if w.lockShortcut != norm {
+		w.lockShortcut = norm
+		w.lockVK = allowedLockShortcuts[norm]
+		w.lockComboDn = false
+	}
+	w.mu.Unlock()
+	return norm
+}
+
+// LockShortcut returns the active normalized lock toggle preset.
+func (w *Watcher) LockShortcut() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.lockShortcut
+}
+
 // SetListening enables or disables polling of weapon hotkeys.
-// Ctrl+Shift+L remains active locally regardless of this flag.
 func (w *Watcher) SetListening(enabled bool) {
 	w.mu.Lock()
 	w.listening = enabled
@@ -250,10 +297,8 @@ func (w *Watcher) poll() {
 	shiftDown := isKeyDown(vkShift)
 	altDown := isKeyDown(vkAlt)
 
-	// Local-only shortcut Ctrl+Shift+L toggles overlay click-through mode.
-	comboDown := ctrlDown && shiftDown && !altDown && isKeyDown(vkKeyL)
-
 	w.mu.Lock()
+	comboDown := ctrlDown && shiftDown && !altDown && isKeyDown(w.lockVK)
 	fireLock := comboDown && !w.lockComboDn
 	w.lockComboDn = comboDown
 

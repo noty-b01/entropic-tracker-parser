@@ -5,6 +5,13 @@
   "frontend:install": "",
   "frontend:build": "",
   "author": {
-    "name": "Entropic Parser"
+    "name": "Entropic Tracker"
+  },
+  "info": {
+    "companyName": "Entropic Tracker",
+    "productName": "Entropic Parser Desktop",
+    "productVersion": "0.1.3",
+    "copyright": "Copyright (c) 2026 Entropic Tracker",
+    "comments": "Local chat.log parser and in-game HUD overlay for Entropia Universe"
   }
 }
